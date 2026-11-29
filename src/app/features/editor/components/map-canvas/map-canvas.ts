@@ -46,6 +46,68 @@ export class MapCanvas implements OnDestroy {
   readonly selectedText = signal('');
   private connectionSource: string | null = null;
   private nextId = 0;
+  readonly propertiesOpen = signal(false);
+  readonly propositionOpen = signal(false);
+  readonly relationText = signal('');
+  readonly destinationText = signal('');
+  readonly destinationId = signal('');
+  readonly targets = signal<{id:string;label:string}[]>([]);
+  readonly editingLabel = signal('');
+  private labelOf(node: Node): string {
+    const attrs = ['label/text','text/text'].map(key => node.attr(key));
+    return attrs.find(v=>typeof v==='string' && v.trim()) as string
+      || String(node.getData()?.label || node.getProp('label') || '');
+  }
+  editSelected(): void {
+    const node=this.selectedNode();
+    if(node)this.beginEdit(node);
+  }
+  private selectedNode(): Node | undefined {
+    const id=this.selectedId();
+    const cell=id?this.engine.getGraph().getCellById(id):null;
+    return cell?.isNode()?cell:undefined;
+  }
+  startSelectedConnection(): void {
+    const node=this.selectedNode();if(!node)return;
+    this.connectionSource=node.id;this.mode.set('connect');
+    this.message.set('Toque no elemento de destino. Toque em Cancelar para sair.');
+  }
+  openProposition(): void {
+    const node=this.selectedNode();if(!node)return;
+    this.finishInline(true);
+    this.targets.set(this.engine.getGraph().getNodes().filter(n=>n.id!==node.id&&n.getData()?.type==='concept').map(n=>({id:n.id,label:this.labelOf(n)})));
+    this.relationText.set('');this.destinationText.set('');this.destinationId.set('');
+    this.propositionOpen.set(true);
+  }
+  submitProposition(): void {
+    const source=this.selectedNode();if(!source)return;
+    const graph=this.engine.getGraph();
+    const id=this.destinationId(),existing=id?graph.getCellById(id):null;
+    const phraseSource=source.getData()?.type==='linking_phrase';
+    if((!phraseSource&&!this.relationText().trim())||(!id&&!this.destinationText().trim())||(id&&!existing?.isNode()))return;
+    const box=source.getBBox();
+    const count=graph.getEdges().filter(e=>e.getSourceCellId()===source.id).length;
+    const offset=count?Math.ceil(count/2)*230*(count%2?1:-1):0;
+    const target=existing?.isNode()?existing:undefined;
+    if(phraseSource&&target&&graph.getEdges().some(e=>e.getSourceCellId()===source.id&&e.getTargetCellId()===target.id)){
+      this.propositionOpen.set(false);this.message.set('Essa conexão já existe.');return;
+    }
+    let dest!:Node;
+    graph.batchUpdate('context-proposition',()=>{
+      dest=target??this.addElement('concept',box.x+box.width/2+offset,box.y+box.height+150,false);
+      if(!target)this.applyLabel(dest,this.destinationText().trim());
+      let origin=source;
+      if(!phraseSource){
+        const b=dest.getBBox();
+        origin=this.addElement('linking_phrase',(box.x+box.width/2+b.x+b.width/2)/2,(box.y+box.height/2+b.y+b.height/2)/2,false);
+        this.applyLabel(origin,this.relationText().trim());
+        graph.addEdge({source:source.id,target:origin.id,attrs:{line:{stroke:'#64748b',targetMarker:null}}});
+      }
+      graph.addEdge({source:origin.id,target:dest.id,attrs:{line:{stroke:'#64748b',targetMarker:{name:'classic',size:8}}}});
+    });
+    this.propositionOpen.set(false);this.mode.set('select');this.connectionSource=null;
+    this.selectNode(dest);this.engine.fitContent();this.message.set('Proposição criada.');
+  }
   readonly handle = signal<{x:number;y:number}|null>(null);
   readonly dragLine = signal<{x1:number;y1:number;x2:number;y2:number}|null>(null);
   private dragSource: string | null = null;
@@ -99,9 +161,9 @@ constructor() {
         label: node.label,
         attrs: {
           body: { fill: phrase ? 'transparent' : '#dbeafe', stroke: phrase ? 'none' : '#2563eb', rx: 8, ry: 8 },
-          label: { fill: '#1e293b', fontSize: 14 }
+          label: { text: node.label, fill: '#1e293b', fontSize: 14 }
         },
-        data: { type: node.type }
+        data: { type: node.type, label: node.label }
       });
     }
     for (const edge of this.example.edges) {
@@ -145,6 +207,7 @@ constructor() {
     });
     graph.on('blank:click', () => {
       if (this.mode() === 'connect') return;
+      this.propertiesOpen.set(false);
       this.selectedId.set(null);
       this.selectedText.set('');
       this.selectedType.set('');
@@ -165,6 +228,7 @@ constructor() {
       const graph = this.engine.getGraph();
       this.selectNode(node);
       this.editingId = node.id;
+      this.editingLabel.set(node.getData()?.type==='linking_phrase'?'Expressão de ligação':'Conceito');
       const box = node.getBBox();
       const point = graph.localToClient(box.x, box.y);
       const host = this.canvas.nativeElement.getBoundingClientRect();
@@ -178,7 +242,7 @@ constructor() {
   private selectNode(node: Node): void {
     this.selectedId.set(node.id);
     this.selectedType.set(String(node.getData()?.type ?? ''));
-    this.selectedText.set(String(node.attr('label/text') ?? node.getProp('label') ?? ''));
+    this.selectedText.set(this.labelOf(node));
     this.fill.set(this.readColor(node.attr('body/fill'), '#ffffff'));
     this.stroke.set(this.readColor(node.attr('body/stroke'), '#2563eb'));
     this.fontSize.set(Number(node.attr('label/fontSize')) || 14);
@@ -200,9 +264,9 @@ constructor() {
       label: phrase ? 'relaciona-se a' : 'Novo conceito',
       attrs: {
         body: { fill: phrase ? 'transparent' : '#dbeafe', stroke: phrase ? 'none' : '#2563eb', rx: 8, ry: 8 },
-        label: { fill: '#1e293b', fontSize: 14 }
+        label: { text: phrase ? 'relaciona-se a' : 'Novo conceito', fill: '#1e293b', fontSize: 14 }
       },
-      data: { type }
+      data: { type, label: phrase ? 'relaciona-se a' : 'Novo conceito' }
     });
     this.selectNode(node);
     if (edit) this.beginEdit(node);
@@ -291,7 +355,7 @@ constructor() {
     const selected = graph.getSelectedCells();
     const id = this.selectedId();
     const cell = id ? graph.getCellById(id) : null;
-    graph.removeCells(selected.length ? selected : cell ? [cell] : []);
+    graph.removeCells(cell ? [cell] : selected);
     this.selectedId.set(null);
     this.selectedText.set('');
     this.handle.set(null);
@@ -326,7 +390,7 @@ constructor() {
     this.editingId = null;
     const cell = id ? this.engine.getGraph().getCellById(id) : null;
     if (commit && cell?.isNode()) {
-      this.applyLabel(cell, this.draftText().trim() || String(cell.attr('label/text') ?? ''));
+      this.applyLabel(cell, this.draftText().trim() || this.labelOf(cell));
       if (this.selectedId() === id) this.selectNode(cell);
     }
     if (!commit) this.nextEditId = null;
@@ -349,7 +413,7 @@ constructor() {
       if (!Number.isFinite(size) || size < 8 || size > 48) return;
       cell.attr(path, size);
       this.fontSize.set(size);
-      this.applyLabel(cell, String(cell.attr('label/text') ?? ''));
+      this.applyLabel(cell, this.labelOf(cell));
     } else {
       if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) return;
       cell.attr(path, value);
@@ -364,7 +428,7 @@ constructor() {
       title: this.title(), metadata: { focusQuestion: this.focusQuestion() },
       nodes: graph.getNodes().map(node => ({
         id: node.id, type: String(node.getData()?.type ?? 'concept'),
-        label: String(node.attr('label/text') ?? node.getProp('label') ?? ''),
+        label: this.labelOf(node),
         position: node.position(), size: node.size(),
         style: { fill: String(node.attr('body/fill') ?? 'transparent'),
           stroke: String(node.attr('body/stroke') ?? 'none'),
@@ -422,6 +486,7 @@ constructor() {
       Math.ceil(Math.max(...value.split('\n').map(line => ctx?.measureText(line).width ?? line.length * size * .6)) + 30));
     graph.batchUpdate('edit-label', () => {
       node.attr('label/text', value);
+      node.setData({...node.getData(),label:value});
       node.resize(width, Math.max(node.getData()?.type === 'linking_phrase' ? 30 : 44, value.split('\n').length * size * 1.4 + 16));
     });
     this.refreshHandle();
@@ -523,6 +588,7 @@ constructor() {
   private loadDocument(doc: StudioDocument<{focusQuestion:string}>): void {
     const graph = this.engine.getGraph();
     this.finishInline(false);
+    this.propertiesOpen.set(false);this.propositionOpen.set(false);
     this.cancelLink();
     this.connectionSource = null;
     this.mode.set('select');
@@ -533,7 +599,7 @@ constructor() {
       graph.addNode({id:node.id,shape:'rect',...node.position,...node.size,label:node.label,
         attrs:{body:{fill:node.style?.fill ?? (phrase?'transparent':'#dbeafe'),
           stroke:node.style?.stroke ?? (phrase?'none':'#2563eb'),rx:8,ry:8},
-          label:{fill:'#1e293b',fontSize:node.style?.fontSize ?? 14}},data:{type:node.type}});
+          label:{text:node.label,fill:'#1e293b',fontSize:node.style?.fontSize ?? 14}},data:{type:node.type,label:node.label}});
     }
     for (const edge of doc.edges) graph.addEdge({...edge,attrs:{line:{stroke:'#64748b',targetMarker:
       doc.nodes.find(n=>n.id===edge.target)?.type==='linking_phrase'?null:{name:'classic',size:8}}}});
