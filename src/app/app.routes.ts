@@ -4,8 +4,8 @@ import { Routes } from '@angular/router';
 export const routes: Routes = [
   {
     path: '',
-    redirectTo: 'editor',
-    pathMatch: 'full'
+    pathMatch: 'full',
+    loadComponent: () => import('./features/home/home').then(m => m.Home)
   },
   {
     path: 'editor',
@@ -16,6 +16,6 @@ export const routes: Routes = [
   },
   {
     path: '**',
-    redirectTo: 'editor'
+    redirectTo: ''
   }
 ];

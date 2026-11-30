@@ -4,7 +4,7 @@
   <header class="editor-header">
 
     <div class="brand">
-      <span class="brand-icon">CS</span>
+      <a class="brand-icon" routerLink="/" (click)="goHome($event)" title="Página inicial" aria-label="Página inicial"><img src="concept-studio.svg" alt="" width="30" height="30"></a>
 
       <div>
         <h1>Concept Studio</h1>
@@ -13,14 +13,15 @@
     </div>
 
     <input class="document-title" aria-label="Título do mapa" [value]="title()" (input)="title.set($any($event.target).value)" />
-    <span class="version">v0.8.0-dev</span>
+    <span class="version">v0.9.0-dev</span>
 
   </header>
 
   <div class="editor-toolbar">
-    <button mat-button class="primary-mobile" [disabled]="!ready()" (click)="addElement('concept')">＋ Conceito</button>
-    <button mat-button [disabled]="!ready()" (click)="saveLocal()">Salvar</button>
+    <button mat-button class="primary-mobile" [class.tour-highlight]="tutorial()===0" [disabled]="!ready()" (click)="addElement('concept')">＋ Conceito</button>
+    <button mat-button [disabled]="!ready()" [class.tour-highlight]="tutorial()===4" (click)="saveLocal()">Salvar</button>
     <button mat-button [disabled]="!ready()" (click)="openPresentation()">Exportar</button>
+    <button mat-button class="help-button" (click)="startTutorial()">? <span>Guia</span></button>
     <details class="tools-menu"><summary>Mais ▾</summary><div class="tools-content">
     <button mat-button [disabled]="!ready()" (click)="newDocument()">Novo mapa</button>
     <button mat-button [disabled]="!ready()" (click)="openAcademicExample()">Exemplo acadêmico</button>
@@ -78,6 +79,7 @@
   <div class="editor-body">
     <div class="canvas-shell">
       <div #canvas class="graph-canvas"></div>
+      @if(tutorial()===0 && !inlineEdit() && !selectedId()){<div class="tour-empty">Crie um conceito para começar <span>☝</span></div>}
       @if (handle(); as h) {
         @if (!inlineEdit() && selectedType() !== 'comment') {
           <button class="link-handle" title="Arraste para relacionar" aria-label="Arraste para criar ligação"
@@ -91,7 +93,7 @@
       }
       @if (selectedId() && !inlineEdit() && !propositionOpen() && mode() === 'select') {
         <div class="context-actions" [style.left.px]="handle()?.x" [style.top.px]="(handle()?.y ?? 0) - 85">
-          <button (click)="editSelected()">✎ Editar</button>@if(selectedType() !== 'comment'){<button (click)="openProposition()">＋ {{selectedType() === 'concept' ? 'Proposição' : 'Ramo'}}</button><button (click)="startSelectedConnection()">↗ Ligar</button>@if(selectedType() === 'concept'){<button (click)="startDirect()">Ligação direta</button>}}<button (click)="openAlignment()">Alinhar</button><button (click)="propertiesOpen.set(!propertiesOpen())">Estilo</button><button (click)="deleteSelection()">Excluir</button>
+          <button (click)="editSelected()">✎ Editar</button>@if(selectedType() !== 'comment'){<button [class.tour-highlight]="tutorial()===1" (click)="openProposition()">＋ {{selectedType() === 'concept' ? 'Proposição' : 'Ramo'}}</button><button (click)="startSelectedConnection()">↗ Ligar</button>@if(selectedType() === 'concept'){<button (click)="startDirect()">Ligação direta</button>}}<button (click)="openAlignment()">Alinhar</button><button (click)="propertiesOpen.set(!propertiesOpen())">Estilo</button><button (click)="deleteSelection()">Excluir</button>
         </div>
       }
       @if (mode() === 'connect') { <div class="connection-notice">{{message()}} <button (click)="toggleConnection()">Cancelar</button></div> }
@@ -147,3 +149,7 @@
 }
 
 @if(alignmentOpen()){<div class="sheet-backdrop"><section class="proposition-sheet" role="dialog" aria-label="Alinhamento manual"><h2>Alinhamento manual</h2><p>Escolha os elementos. O primeiro será a referência; os demais conceitos não mudam.</p>@for(n of alignmentNodes();track n.id){<label class="align-check"><input type="checkbox" [checked]="alignmentIds().includes(n.id)" (change)="toggleAlign(n.id,$any($event.target).checked)"> {{n.label}}</label>}<div class="align-actions"><button (click)="alignSelected('x')">Mesmo eixo vertical</button><button (click)="alignSelected('y')">Mesmo eixo horizontal</button><button (click)="alignSelected('snap')">Ajustar à grade</button><button (click)="alignSelected('distribute-x')">Distribuir horizontal</button><button (click)="alignSelected('distribute-y')">Distribuir vertical</button><button (click)="alignmentOpen.set(false)">Fechar</button></div></section></div>}
+
+@if(tutorial()>=0 && !presentation() && !propositionOpen() && !inlineEdit() && !alignmentOpen()){
+ <section class="tour-card" aria-label="Tutorial do editor" aria-live="polite"><div class="tour-top"><span>GUIA PRÁTICO · {{tutorial()+1}} / {{tutorialSteps.length}}</span><button (click)="tutorial.set(-1)" aria-label="Fechar tutorial">×</button></div><div class="tour-progress"><span [style.width.%]="(tutorial()+1)*100/tutorialSteps.length"></span></div><h3>{{tutorialSteps[tutorial()].title}}</h3><p>{{tutorialSteps[tutorial()].text}}</p><div class="tour-actions"><button [disabled]="tutorial()===0" (click)="previousTutorial()">Anterior</button><button (click)="nextTutorial()">{{tutorial()===tutorialSteps.length-1?'Concluir':'Próximo →'}}</button></div></section>
+}

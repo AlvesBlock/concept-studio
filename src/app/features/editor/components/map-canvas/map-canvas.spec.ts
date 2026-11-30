@@ -1,3 +1,4 @@
+import { provideRouter } from '@angular/router';
 import { TestBed } from '@angular/core/testing';
 import { vi, describe, it, expect } from 'vitest';
 import { MapCanvas } from './map-canvas';
@@ -13,7 +14,7 @@ describe('MapCanvas', () => {
     const graph = { addNode: vi.fn(), addEdge: vi.fn(), cleanHistory: vi.fn(), on: vi.fn() };
     const engine = { initialize: vi.fn(), getGraph: vi.fn(() => graph),
       fitContent: vi.fn(), destroy: vi.fn() };
-    await TestBed.configureTestingModule({ imports: [MapCanvas] })
+    await TestBed.configureTestingModule({ imports: [MapCanvas], providers: [provideRouter([])] })
       .overrideComponent(MapCanvas, { set: { providers: [{ provide: GraphEngine, useValue: engine }] } })
       .compileComponents();
     const fixture = TestBed.createComponent(MapCanvas);
