@@ -11,6 +11,7 @@ import {
 
 import type { StudioDocument } from '../../../../core/document/studio-document.model';
 import { isConceptDocument } from '../../services/concept-document-validation';
+import { fullAcademicExample } from '../../services/full-academic-example';
 import { academicExample } from '../../services/academic-example';
 import { PresentationPanel } from '../presentation-panel/presentation-panel';
 import { arrangeNodes } from '../../services/automatic-layout';
@@ -57,6 +58,7 @@ export class MapCanvas implements OnDestroy {
   readonly alignmentNodes = signal<{id:string;label:string}[]>([]);
   readonly alignmentIds = signal<string[]>([]);
   readonly sides = ['center','top','bottom','left','right'] as const;
+  private routerName(edge:Edge):string {const router=edge.getRouter();return typeof router==='string'?router:(router as {name?:string}|undefined)?.name??'normal';}
   private activeEdge(): Edge | undefined {
     const id=this.edgeSelected();const cell=id?this.engine.getGraph().getCellById(id):null;
     return cell?.isEdge()?cell:undefined;
@@ -69,7 +71,7 @@ export class MapCanvas implements OnDestroy {
     this.edgeSelected.set(edge.id);
     this.sourceSide.set(String((edge.getSource() as {anchor?:{name?:string}}).anchor?.name??'center'));
     this.targetSide.set(String((edge.getTarget() as {anchor?:{name?:string}}).anchor?.name??'center'));
-    this.orthogonal.set(edge.getRouter()?.name==='orth');
+    this.orthogonal.set(this.routerName(edge)==='orth');
     edge.addTools([{name:'vertices',args:{snapRadius:12,addable:true,removable:true}},{name:'segments'}]);
   }
   setEdgeSide(end:'source'|'target',side:string):void {
@@ -180,6 +182,23 @@ export class MapCanvas implements OnDestroy {
     if (input) queueMicrotask(() => { input.nativeElement.focus(); input.nativeElement.select(); });
   }
   readonly presentation = signal<StudioDocument<{focusQuestion:string}> | null>(null);
+  openFullExample():void {
+    if(!window.confirm('Abrir o modelo completo? Salve o mapa atual antes de continuar.'))return;
+    this.loadDocument({...fullAcademicExample(),id:crypto.randomUUID()});
+  }
+  alignPhrases():void {
+    const g=this.engine.getGraph();
+    g.batchUpdate('align-phrases',()=>{
+      for(const n of g.getNodes().filter(n=>n.getData()?.type==='linking_phrase')){
+        const ins=g.getEdges().filter(e=>e.getTargetCellId()===n.id),outs=g.getEdges().filter(e=>e.getSourceCellId()===n.id);
+        if(ins.length!==1||outs.length!==1||ins[0].getVertices().length||outs[0].getVertices().length)continue;
+        const a=g.getCellById(ins[0].getSourceCellId()??''),b=g.getCellById(outs[0].getTargetCellId()??'');
+        if(!a?.isNode()||!b?.isNode())continue;
+        const x=a.getBBox(),y=b.getBBox(),z=n.getBBox();
+        n.position((x.x+x.width/2+y.x+y.width/2-z.width)/2,(x.y+x.height/2+y.y+y.height/2-z.height)/2);
+      }
+    });this.message.set('Expressões simples centralizadas; conceitos e conexões manuais preservados.');
+  }
   openAcademicExample(): void {
     if (!window.confirm('Abrir exemplo acadêmico? Salve o mapa atual antes de continuar.')) return;
     this.loadDocument({...academicExample(),id:crypto.randomUUID()});
@@ -246,7 +265,7 @@ constructor() {
     }
     graph.on('edge:click',({edge})=>this.selectEdge(edge));
     graph.on('blank:dblclick', ({ x, y }) => {
-      if (this.mode() === 'connect' && this.connectionSource) {
+      if (this.mode() === 'connect' && this.connectionSource && !this.directMode()) {
         const source = graph.getCellById(this.connectionSource);
         if (source?.isNode() && source.getData()?.type === 'concept') {
           this.createProposition(source, undefined, x, y);
@@ -434,7 +453,7 @@ constructor() {
   newDocument(): void {
     if (!window.confirm('Criar um mapa vazio? As alterações atuais serão descartadas.')) return;
     const graph = this.engine.getGraph();
-    graph.clearCells();
+    this.clearEdge();graph.clearCells();
     graph.cleanHistory();
     this.focusQuestion.set('');
     this.title.set('Mapa sem título');
@@ -507,13 +526,13 @@ constructor() {
       })),
       edges: graph.getEdges().map(edge => ({
         id: edge.id, source: edge.getSourceCellId() ?? '', target: edge.getTargetCellId() ?? '',
-        vertices:edge.getVertices(), sourceSide:this.sideOf(edge.getSource()),targetSide:this.sideOf(edge.getTarget()),orthogonal:edge.getRouter()?.name==='orth',direct:edge.getData()?.direct===true
+        vertices:edge.getVertices(), sourceSide:this.sideOf(edge.getSource()),targetSide:this.sideOf(edge.getTarget()),orthogonal:this.routerName(edge)==='orth',direct:edge.getData()?.direct===true
       }))
     };
   }
 
   async organize(direction: 'DOWN' | 'RIGHT'): Promise<void> {
-    if (this.layoutBusy()) return;
+    if (this.layoutBusy() || !window.confirm('Reorganizar todos os elementos? As posições manuais poderão mudar.')) return;
     this.layoutBusy.set(true);
     try {
       const graph = this.engine.getGraph();
@@ -605,7 +624,7 @@ constructor() {
     if (Math.hypot(event.clientX-host.left-line.x1,event.clientY-host.top-line.y1)<12 ||
         event.clientX<host.left || event.clientX>host.right || event.clientY<host.top || event.clientY>host.bottom) return;
     const graph = this.engine.getGraph(), source = graph.getCellById(id);
-    if (!source?.isNode()) return;
+    if (!source?.isNode() || source.getData()?.type==='comment') return;
     const pt = graph.clientToLocal(event.clientX,event.clientY);
     const target = graph.getNodes().reverse().find(n => {
       const b = n.getBBox();
@@ -666,7 +685,7 @@ constructor() {
     this.cancelLink();
     this.connectionSource = null;
     this.mode.set('select');
-    this.selectedId.set(null); this.selectedType.set(''); this.selectedText.set(''); this.handle.set(null);
+    this.clearEdge();this.selectedId.set(null); this.selectedType.set(''); this.selectedText.set(''); this.handle.set(null);
     graph.clearCells();
     for (const node of doc.nodes) {
       const phrase = node.type === 'linking_phrase';

@@ -13,6 +13,7 @@ export function isConceptDocument(v: unknown): v is StudioDocument<{focusQuestio
     const p=n['position'],s=n['size'],style=n['style'];
     if (!obj(p)||!num(p['x'])||!num(p['y'])||!obj(s)||!num(s['width'])||!num(s['height'])||s['width']<=0||s['height']<=0) return false;
     if (style!==undefined && (!obj(style)||!color(style['fill'])||!color(style['stroke'])||!num(style['fontSize'])||style['fontSize']<8||style['fontSize']>48)) return false;
+    if(obj(style)&&((style['textColor']!==undefined&&!color(style['textColor']))||(style['bold']!==undefined&&typeof style['bold']!=='boolean')))return false;
     ids.set(n['id'],n['type']);
   }
   const pairs=new Set<string>();

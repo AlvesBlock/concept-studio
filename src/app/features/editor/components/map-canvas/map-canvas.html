@@ -24,6 +24,8 @@
     <details class="tools-menu"><summary>Mais ▾</summary><div class="tools-content">
     <button mat-button [disabled]="!ready()" (click)="newDocument()">Novo mapa</button>
     <button mat-button [disabled]="!ready()" (click)="openAcademicExample()">Exemplo acadêmico</button>
+    <button mat-button (click)="openFullExample()">Modelo completo — Carnaval</button>
+    <button mat-button (click)="alignPhrases()">Centralizar expressões (preservar conceitos)</button>
 
     <button mat-button [disabled]="!ready()" (click)="addElement('linking_phrase')">+ Expressão</button>
     <button mat-button (click)="addElement('comment')">+ Comentário</button>
@@ -77,7 +79,7 @@
     <div class="canvas-shell">
       <div #canvas class="graph-canvas"></div>
       @if (handle(); as h) {
-        @if (!inlineEdit()) {
+        @if (!inlineEdit() && selectedType() !== 'comment') {
           <button class="link-handle" title="Arraste para relacionar" aria-label="Arraste para criar ligação"
             [style.left.px]="h.x" [style.top.px]="h.y"
             (pointerdown)="startLink($event)" (pointermove)="moveLink($event)"
@@ -116,7 +118,7 @@
     </aside>
   </div>
 
-  <div class="mobile-zoom"><button (click)="engine.undo()">↶</button><button (click)="engine.redo()">↷</button><button (click)="engine.zoomOut()">−</button><button (click)="engine.zoomIn()">＋</button><button (click)="engine.fitContent()">Ajustar</button></div>
+  <div class="mobile-zoom"><button (click)="engine.undo()">↶</button><button (click)="engine.redo()">↷</button><button (click)="engine.zoomOut()">−</button><button (click)="engine.zoomIn()">＋</button><button (click)="engine.fitContent()">Ajustar</button><span class="mobile-credit">By Carlos Alves Solutions</span></div>
   <footer class="editor-footer">
 
     <span>Motor gráfico: AntV X6</span>

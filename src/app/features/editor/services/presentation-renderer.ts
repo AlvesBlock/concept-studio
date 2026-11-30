@@ -19,18 +19,18 @@ export function initialSettings(doc:ConceptDocument):PresentationSettings {
   const outgoing=new Map<string,string[]>();
   for(const e of doc.edges) outgoing.set(e.source,[...(outgoing.get(e.source)??[]),e.target]);
   const byId=new Map(doc.nodes.map(n=>[n.id,n]));
-  const children=[...new Set((outgoing.get(root)??[]).flatMap(id=>outgoing.get(id)??[]))].filter(id=>id!==root&&byId.get(id)?.type==='concept');
+  const children=[...new Set((outgoing.get(root)??[]).flatMap(id=>byId.get(id)?.type==='concept'?[id]:(outgoing.get(id)??[])))].filter(id=>id!==root&&byId.get(id)?.type==='concept');
   const groups:PanelGroup[]=children.slice(0,6).map((id,i)=>({id:'g'+i,title:byId.get(id)?.label||'Grupo '+(i+1),color:palette[i]}));
   if(!groups.length) groups.push({id:'g0',title:'Conceitos',color:palette[0]});
   const assignments:Record<string,string>=Object.create(null);
   children.slice(0,6).forEach((id,i)=>{
     const queue=[id]; const seen=new Set<string>();
-    while(queue.length){const next=queue.shift()!;if(next===root||seen.has(next))continue;seen.add(next);
+    while(queue.length){const next=queue.shift()!;if(next===root||seen.has(next)||(children.includes(next)&&next!==id))continue;seen.add(next);
       if(byId.get(next)?.type==='concept'&&!assignments[next])assignments[next]=groups[i].id;
       for(const dest of outgoing.get(next)??[])if(!seen.has(dest))queue.push(dest);
     }
   });
-  for(const n of concepts)if(n.id!==root&&!assignments[n.id])assignments[n.id]=groups[0].id;
+  for(const n of concepts)if(n.id!==root){const matching=children.slice(0,6).findIndex(id=>byId.get(id)?.style?.stroke===n.style?.stroke&&!!n.style?.stroke);if(matching>=0)assignments[n.id]=groups[matching].id;else if(!assignments[n.id])assignments[n.id]=groups[0].id;}
   return {theme:'original',grouped:false,title:doc.title,question:doc.metadata.focusQuestion,groups,assignments,hidden:[],root};
 }
 const esc=(v:string)=>v.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]!));
