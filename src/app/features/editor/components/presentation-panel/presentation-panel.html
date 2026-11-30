@@ -5,8 +5,8 @@
     <aside>
       <label>Título <input [value]="s.title" (input)="patch({title:$any($event.target).value})"></label>
       <label>Pergunta focal <textarea [value]="s.question" (input)="patch({question:$any($event.target).value})"></textarea></label>
-      <label>Tema <select [value]="s.theme" (change)="patch({theme:$any($event.target).value})"><option value="academic">Acadêmico colorido</option><option value="minimal">Minimalista</option><option value="original">Cores originais</option></select></label>
-      <label><input type="checkbox" [checked]="s.grouped" (change)="patch({grouped:$any($event.target).checked})"> Organizar em painéis temáticos</label>
+      <label>Tema <select [value]="s.theme" (change)="patch({theme:$any($event.target).value})"><option value="academic">Acadêmico colorido</option><option value="minimal">Minimalista</option><option value="original">Fiel ao editor (cores e posições)</option></select></label>
+      <label><input type="checkbox" [checked]="s.grouped" (change)="patch({grouped:$any($event.target).checked})"> Reorganizar em painéis (altera a geometria)</label>
       @if(s.grouped){
         <label>Conceito central <select [value]="s.root" (change)="patch({root:$any($event.target).value})">@for(n of concepts();track n.id){<option [value]="n.id">{{n.label}}</option>}</select></label>
         <h3>Painéis</h3>

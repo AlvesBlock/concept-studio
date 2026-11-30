@@ -13,7 +13,7 @@
     </div>
 
     <input class="document-title" aria-label="Título do mapa" [value]="title()" (input)="title.set($any($event.target).value)" />
-    <span class="version">v0.7.1-dev</span>
+    <span class="version">v0.8.0-dev</span>
 
   </header>
 
@@ -26,6 +26,8 @@
     <button mat-button [disabled]="!ready()" (click)="openAcademicExample()">Exemplo acadêmico</button>
 
     <button mat-button [disabled]="!ready()" (click)="addElement('linking_phrase')">+ Expressão</button>
+    <button mat-button (click)="addElement('comment')">+ Comentário</button>
+    <button mat-button (click)="openAlignment()">Alinhar seleção</button>
     <button mat-button [disabled]="!ready()" [attr.aria-pressed]="mode() === 'connect'" (click)="toggleConnection()">Conectar</button>
     <button mat-button [disabled]="!ready() || !selectedId() || selectedType() !== 'concept'" (click)="expandConcept()">+ Proposição</button>
     <button mat-button [disabled]="!ready()" (click)="deleteSelection()">Excluir seleção</button>
@@ -49,8 +51,8 @@
       +
     </button>
 
-    <button mat-button [disabled]="!ready() || layoutBusy()" (click)="organize('DOWN')">Organizar ↓</button>
-    <button mat-button [disabled]="!ready() || layoutBusy()" (click)="organize('RIGHT')">Organizar →</button>
+    <button mat-button [disabled]="!ready() || layoutBusy()" (click)="organize('DOWN')">Reorganizar tudo ↓</button>
+    <button mat-button [disabled]="!ready() || layoutBusy()" (click)="organize('RIGHT')">Reorganizar tudo →</button>
     <select aria-label="Abrir mapa salvo" #saved (change)="openLocal(saved.value); saved.value = ''">
       <option value="">Abrir mapa salvo</option>
       @for (map of savedMaps(); track map.id) { <option [value]="map.id">{{map.title}}</option> }
@@ -87,10 +89,11 @@
       }
       @if (selectedId() && !inlineEdit() && !propositionOpen() && mode() === 'select') {
         <div class="context-actions" [style.left.px]="handle()?.x" [style.top.px]="(handle()?.y ?? 0) - 85">
-          <button (click)="editSelected()">✎ Editar</button><button (click)="openProposition()">＋ {{selectedType() === 'concept' ? 'Proposição' : 'Ramo'}}</button><button (click)="startSelectedConnection()">↗ Ligar</button><button (click)="propertiesOpen.set(!propertiesOpen())">Estilo</button><button (click)="deleteSelection()">Excluir</button>
+          <button (click)="editSelected()">✎ Editar</button>@if(selectedType() !== 'comment'){<button (click)="openProposition()">＋ {{selectedType() === 'concept' ? 'Proposição' : 'Ramo'}}</button><button (click)="startSelectedConnection()">↗ Ligar</button>@if(selectedType() === 'concept'){<button (click)="startDirect()">Ligação direta</button>}}<button (click)="openAlignment()">Alinhar</button><button (click)="propertiesOpen.set(!propertiesOpen())">Estilo</button><button (click)="deleteSelection()">Excluir</button>
         </div>
       }
       @if (mode() === 'connect') { <div class="connection-notice">{{message()}} <button (click)="toggleConnection()">Cancelar</button></div> }
+      @if(edgeSelected()) {<div class="edge-panel"><strong>Conexão selecionada</strong><label>Origem <select [value]="sourceSide()" (change)="setEdgeSide('source',$any($event.target).value)">@for(side of sides;track side){<option [value]="side">{{side}}</option>}</select></label><label>Destino <select [value]="targetSide()" (change)="setEdgeSide('target',$any($event.target).value)">@for(side of sides;track side){<option [value]="side">{{side}}</option>}</select></label><label><input type="checkbox" [checked]="orthogonal()" (change)="setOrthogonal($any($event.target).checked)"> Linha ortogonal</label><button (click)="resetVertices()">Limpar vértices</button><button (click)="removeEdge()">Excluir ligação</button><small>Arraste os pontos e segmentos da linha para ajustar o percurso.</small></div>}
       @if (inlineEdit()) {
         <div class="inline-wrap" [style.left.px]="editPosition().x" [style.top.px]="editPosition().y"><label>{{editingLabel()}}</label><input #inlineInput class="inline-editor" aria-label="Editar elemento"
           [style.left.px]="editPosition().x" [style.top.px]="editPosition().y"
@@ -106,6 +109,7 @@
         <textarea id="node-label" [value]="selectedText()" (change)="updateText($any($event.target).value)"></textarea>
         <label>Preenchimento <input type="color" [value]="fill()" (change)="setStyle('body/fill', $any($event.target).value)" /></label>
         <label>Borda <input type="color" [value]="stroke()" (change)="setStyle('body/stroke', $any($event.target).value)" /></label>
+        <label>Cor do texto <input type="color" [value]="textColor()" (change)="setTextStyle($any($event.target).value,bold())"></label><label><input type="checkbox" [checked]="bold()" (change)="setTextStyle(textColor(),$any($event.target).checked)"> Negrito</label>
         <label>Tamanho da fonte <input type="number" min="8" max="48" [value]="fontSize()" (change)="setStyle('label/fontSize', $any($event.target).value)" /></label>
       } @else { <p>Selecione um conceito ou expressão.</p> }
       <p role="status">{{ message() }}</p><small>Selecione um conceito e use + Proposição, ou Conectar para relacionar dois conceitos existentes.</small>
@@ -119,7 +123,7 @@
 
     <span>Ctrl + Scroll para zoom</span>
 
-    <span>Concept Studio</span>
+    <span>By Carlos Alves Solutions</span>
 
   </footer>
 
@@ -139,3 +143,5 @@
     <div class="edit-buttons"><button (click)="propositionOpen.set(false)">Cancelar</button><button [disabled]="(selectedType() === 'concept' && !relationText().trim()) || (!destinationId() && !destinationText().trim())" (click)="submitProposition()">Criar</button></div>
   </section></div>
 }
+
+@if(alignmentOpen()){<div class="sheet-backdrop"><section class="proposition-sheet" role="dialog" aria-label="Alinhamento manual"><h2>Alinhamento manual</h2><p>Escolha os elementos. O primeiro será a referência; os demais conceitos não mudam.</p>@for(n of alignmentNodes();track n.id){<label class="align-check"><input type="checkbox" [checked]="alignmentIds().includes(n.id)" (change)="toggleAlign(n.id,$any($event.target).checked)"> {{n.label}}</label>}<div class="align-actions"><button (click)="alignSelected('x')">Mesmo eixo vertical</button><button (click)="alignSelected('y')">Mesmo eixo horizontal</button><button (click)="alignSelected('snap')">Ajustar à grade</button><button (click)="alignSelected('distribute-x')">Distribuir horizontal</button><button (click)="alignSelected('distribute-y')">Distribuir vertical</button><button (click)="alignmentOpen.set(false)">Fechar</button></div></section></div>}

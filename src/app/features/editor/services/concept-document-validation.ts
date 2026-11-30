@@ -9,7 +9,7 @@ export function isConceptDocument(v: unknown): v is StudioDocument<{focusQuestio
   if (!obj(meta) || !str(meta['focusQuestion']) || !Array.isArray(nodes) || !Array.isArray(edges) || nodes.length>3000 || edges.length>10000) return false;
   const ids=new Map<string,string>();
   for (const n of nodes) {
-    if (!obj(n) || !str(n['id']) || !n['id'] || ids.has(n['id']) || !str(n['label']) || (n['type']!=='concept' && n['type']!=='linking_phrase')) return false;
+    if (!obj(n) || !str(n['id']) || !n['id'] || ids.has(n['id']) || !str(n['label']) || (n['type']!=='concept' && n['type']!=='linking_phrase' && n['type']!=='comment')) return false;
     const p=n['position'],s=n['size'],style=n['style'];
     if (!obj(p)||!num(p['x'])||!num(p['y'])||!obj(s)||!num(s['width'])||!num(s['height'])||s['width']<=0||s['height']<=0) return false;
     if (style!==undefined && (!obj(style)||!color(style['fill'])||!color(style['stroke'])||!num(style['fontSize'])||style['fontSize']<8||style['fontSize']>48)) return false;
@@ -17,7 +17,9 @@ export function isConceptDocument(v: unknown): v is StudioDocument<{focusQuestio
   }
   const pairs=new Set<string>();
   for (const e of edges) {
-    if (!obj(e)||!str(e['id'])||!e['id']||ids.has(e['id'])||!str(e['source'])||!str(e['target'])||!ids.has(e['source'])||!ids.has(e['target'])||ids.get(e['source'])===ids.get(e['target'])) return false;
+    if (!obj(e)||!str(e['id'])||!e['id']||ids.has(e['id'])||!str(e['source'])||!str(e['target'])||!ids.has(e['source'])||!ids.has(e['target'])||(ids.get(e['source'])===ids.get(e['target']) && !(e['direct']===true && ids.get(e['source'])==='concept' && e['source']!==e['target']))||ids.get(e['source'])==='comment'||ids.get(e['target'])==='comment') return false;
+    if(e['vertices']!==undefined&&(!Array.isArray(e['vertices'])||e['vertices'].length>100||!e['vertices'].every(p=>obj(p)&&num(p['x'])&&num(p['y']))))return false;
+    for(const key of ['sourceSide','targetSide'])if(e[key]!==undefined&&!['center','left','right','top','bottom'].includes(String(e[key])))return false;
     const pair=JSON.stringify([e['source'],e['target']]); if(pairs.has(pair))return false;
     pairs.add(pair); ids.set(e['id'],'edge');
   }
