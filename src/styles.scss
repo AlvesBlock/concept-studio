@@ -14,3 +14,12 @@ body {
 * {
   box-sizing: border-box;
 }
+
+a[href*="netlify.com"][aria-label*="Netlify"],
+div[id*="netlify-badge"],
+iframe[src*="netlify"] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
