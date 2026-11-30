@@ -15,6 +15,7 @@ import { fullAcademicExample } from '../../services/full-academic-example';
 import { academicExample } from '../../services/academic-example';
 import { PresentationPanel } from '../presentation-panel/presentation-panel';
 import { arrangeNodes } from '../../services/automatic-layout';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import type { Node, Edge } from '@antv/x6';
 import { createConceptMapExample } from '../../../../diagram-types/concept-map/concept-map.plugin';
 import { MatButtonModule } from '@angular/material/button';
@@ -24,7 +25,7 @@ import { GraphEngine } from '../../services/graph-engine';
   selector: 'app-map-canvas',
   standalone: true,
   imports: [
-    MatButtonModule, PresentationPanel
+    MatButtonModule, PresentationPanel, RouterLink
   ],
   providers: [
     GraphEngine
@@ -38,6 +39,13 @@ export class MapCanvas implements OnDestroy {
   private canvas!: ElementRef<HTMLDivElement>;
 
   readonly engine = inject(GraphEngine);
+  private readonly route=inject(ActivatedRoute,{optional:true});
+  readonly tutorial=signal(-1);
+  readonly tutorialSteps=[{title:'Crie seu primeiro conceito',text:'Clique em + Conceito, escreva Computador e confirme. Você também pode dar duplo clique no canvas.',target:'concept'},{title:'Transforme conceitos em conhecimento',text:'Selecione o conceito Computador. Use + Proposição, escreva possui como expressão e Hardware como destino.',target:'proposition'},{title:'Organize seu mapa',text:'Arraste os conceitos. Selecione uma linha para editar seus vértices ou use Alinhar no menu contextual.',target:'canvas'},{title:'Personalize',text:'Selecione um conceito e abra Estilo para alterar as cores, o texto e o negrito.',target:'canvas'},{title:'Guarde sua criação',text:'Use Salvar para manter o mapa neste navegador ou Exportar para gerar JPEG, PNG, SVG e PDF.',target:'save'}];
+  startTutorial():void {this.tutorial.set(0);}
+  nextTutorial():void {this.tutorial.update(i=>i>=this.tutorialSteps.length-1?-1:i+1);}
+  previousTutorial():void {this.tutorial.update(i=>Math.max(0,i-1));}
+  goHome(event:MouseEvent):void {if(!window.confirm('Voltar à página inicial? Salve o mapa antes de sair.'))event.preventDefault();}
   readonly example = createConceptMapExample();
   readonly focusQuestion = signal(this.example.metadata.focusQuestion);
   readonly ready = signal(false);
@@ -234,10 +242,19 @@ constructor() {
       this.canvas.nativeElement
     );
 
-    this.createInitialMap();
+    const params=this.route?.snapshot.queryParamMap;
+    const mode=params?.get('mode');
+    if(mode==='new'||mode==='tutorial'){
+      this.documentId=crypto.randomUUID();this.focusQuestion.set('');this.title.set('Mapa sem título');
+    }else if(mode==='academic'||mode==='full'){
+      const doc=mode==='full'?fullAcademicExample():academicExample();this.loadDocument({...doc,id:crypto.randomUUID()});
+    }else if(mode==='saved'){
+      try{const id=params?.get('id');const doc=id?this.readSaved()[id]:null;if(doc&&isConceptDocument(doc))this.loadDocument(doc);else this.createInitialMap();}catch{this.createInitialMap();}
+    }else this.createInitialMap();
     this.registerInteractions();
     this.ready.set(true);
     this.refreshSavedMaps();
+    if(mode==='tutorial')this.startTutorial();
 
   });
 }
