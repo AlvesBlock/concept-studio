@@ -15,6 +15,10 @@ export interface StudioEdge {
   targetSide?: 'top'|'bottom'|'left'|'right'|'center';
   orthogonal?: boolean;
   direct?: boolean;
+  strokeColor?: string;
+  strokeWidth?: number;
+  dashed?: boolean;
+  arrow?: boolean;
 }
 export interface StudioDocument<T = Record<string, unknown>> {
   schemaVersion: 1;

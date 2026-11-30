@@ -21,6 +21,9 @@ export function isConceptDocument(v: unknown): v is StudioDocument<{focusQuestio
     if (!obj(e)||!str(e['id'])||!e['id']||ids.has(e['id'])||!str(e['source'])||!str(e['target'])||!ids.has(e['source'])||!ids.has(e['target'])||(ids.get(e['source'])===ids.get(e['target']) && !(e['direct']===true && ids.get(e['source'])==='concept' && e['source']!==e['target']))||ids.get(e['source'])==='comment'||ids.get(e['target'])==='comment') return false;
     if(e['vertices']!==undefined&&(!Array.isArray(e['vertices'])||e['vertices'].length>100||!e['vertices'].every(p=>obj(p)&&num(p['x'])&&num(p['y']))))return false;
     for(const key of ['sourceSide','targetSide'])if(e[key]!==undefined&&!['center','left','right','top','bottom'].includes(String(e[key])))return false;
+    if(e['strokeColor']!==undefined&&(typeof e['strokeColor']!=='string'||!/^#[0-9a-f]{6}$/i.test(e['strokeColor'])))return false;
+    if(e['strokeWidth']!==undefined&&(!num(e['strokeWidth'])||e['strokeWidth']<0.5||e['strokeWidth']>8))return false;
+    for(const key of ['arrow','dashed','direct','orthogonal'])if(e[key]!==undefined&&typeof e[key]!=='boolean')return false;
     const pair=JSON.stringify([e['source'],e['target']]); if(pairs.has(pair))return false;
     pairs.add(pair); ids.set(e['id'],'edge');
   }

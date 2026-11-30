@@ -52,6 +52,15 @@ export class MapCanvas implements OnDestroy {
   readonly sourceSide = signal('center');
   readonly targetSide = signal('center');
   readonly orthogonal = signal(false);
+  readonly edgeColor=signal('#64748b');
+  readonly edgeWidth=signal(1.5);
+  readonly edgeDashed=signal(false);
+  readonly edgeArrow=signal(true);
+  setEdgeStyle(color:string,width:number,dashed:boolean,arrow:boolean):void {
+    const e=this.activeEdge();if(!e||!/^#[0-9a-f]{6}$/i.test(color)||!Number.isFinite(width)||width<0.5||width>8)return;
+    this.engine.getGraph().batchUpdate('edge-style',()=>{e.attr('line/stroke',color);e.attr('line/strokeWidth',width);e.attr('line/strokeDasharray',dashed?'6 4':'none');e.attr('line/targetMarker',arrow?{name:'classic',size:8}:null);});
+    this.edgeColor.set(color);this.edgeWidth.set(width);this.edgeDashed.set(dashed);this.edgeArrow.set(arrow);
+  }
   readonly textColor = signal('#1e293b');
   readonly bold = signal(false);
   readonly alignmentOpen = signal(false);
@@ -72,12 +81,13 @@ export class MapCanvas implements OnDestroy {
     this.sourceSide.set(String((edge.getSource() as {anchor?:{name?:string}}).anchor?.name??'center'));
     this.targetSide.set(String((edge.getTarget() as {anchor?:{name?:string}}).anchor?.name??'center'));
     this.orthogonal.set(this.routerName(edge)==='orth');
+    this.edgeColor.set(this.readColor(edge.attr('line/stroke'),'#64748b'));this.edgeWidth.set(Number(edge.attr('line/strokeWidth'))||1.5);this.edgeDashed.set(String(edge.attr('line/strokeDasharray')??'none')!=='none');this.edgeArrow.set(!!edge.attr('line/targetMarker'));
     edge.addTools([{name:'vertices',args:{snapRadius:12,addable:true,removable:true}},{name:'segments'}]);
   }
   setEdgeSide(end:'source'|'target',side:string):void {
     const e=this.activeEdge();if(!e||!this.sides.some(s=>s===side))return;
-    const terminal=end==='source'?e.getSource():e.getTarget();
-    const next={...terminal,anchor:{name:side}};
+    const cell=end==='source'?e.getSourceCellId():e.getTargetCellId();if(!cell)return;
+    const next={cell,anchor:{name:side}};
     if(end==='source'){e.setSource(next);this.sourceSide.set(side);}else{e.setTarget(next);this.targetSide.set(side);}
   }
   setOrthogonal(value:boolean):void {
@@ -296,6 +306,7 @@ constructor() {
       this.handle.set(null);
     });
     graph.on('cell:removed', ({ cell }) => {
+      if (this.edgeSelected()===cell.id)this.edgeSelected.set(null);
       if (this.selectedId() === cell.id) {
         this.selectedId.set(null);
         this.selectedText.set('');
@@ -526,7 +537,7 @@ constructor() {
       })),
       edges: graph.getEdges().map(edge => ({
         id: edge.id, source: edge.getSourceCellId() ?? '', target: edge.getTargetCellId() ?? '',
-        vertices:edge.getVertices(), sourceSide:this.sideOf(edge.getSource()),targetSide:this.sideOf(edge.getTarget()),orthogonal:this.routerName(edge)==='orth',direct:edge.getData()?.direct===true
+        vertices:edge.getVertices(), sourceSide:this.sideOf(edge.getSource()),targetSide:this.sideOf(edge.getTarget()),orthogonal:this.routerName(edge)==='orth',direct:edge.getData()?.direct===true,strokeColor:this.readColor(edge.attr('line/stroke'),'#64748b'),strokeWidth:Number(edge.attr('line/strokeWidth'))||1.5,dashed:String(edge.attr('line/strokeDasharray')??'none')!=='none',arrow:!!edge.attr('line/targetMarker')
       }))
     };
   }
@@ -694,8 +705,8 @@ constructor() {
           stroke:node.style?.stroke ?? (phrase?'none':'#2563eb'),rx:8,ry:8},
           label:{text:node.label,fill:node.style?.textColor??'#1e293b',fontWeight:node.style?.bold?'bold':'normal',fontSize:node.style?.fontSize ?? 14}},data:{type:node.type,label:node.label}});
     }
-    for (const edge of doc.edges) graph.addEdge({id:edge.id,source:{cell:edge.source,anchor:{name:edge.sourceSide??'center'}},target:{cell:edge.target,anchor:{name:edge.targetSide??'center'}},vertices:edge.vertices??[],router:edge.orthogonal?'orth':'normal',data:{direct:edge.direct===true},attrs:{line:{stroke:'#64748b',targetMarker:
-      doc.nodes.find(n=>n.id===edge.target)?.type==='linking_phrase'?null:{name:'classic',size:8}}}});
+    for (const edge of doc.edges) graph.addEdge({id:edge.id,source:{cell:edge.source,anchor:{name:edge.sourceSide??'center'}},target:{cell:edge.target,anchor:{name:edge.targetSide??'center'}},vertices:edge.vertices??[],router:edge.orthogonal?'orth':'normal',data:{direct:edge.direct===true},attrs:{line:{stroke:edge.strokeColor??'#64748b',strokeWidth:edge.strokeWidth??1.5,strokeDasharray:edge.dashed?'6 4':'none',targetMarker:
+      (edge.arrow??(doc.nodes.find(n=>n.id===edge.target)?.type==='concept'))?{name:'classic',size:8}:null}}});
     this.documentId = doc.id;
     this.title.set(doc.title); this.focusQuestion.set(doc.metadata.focusQuestion);
     graph.cleanHistory(); this.engine.fitContent();
