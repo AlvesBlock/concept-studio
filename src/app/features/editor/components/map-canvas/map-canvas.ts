@@ -11,10 +11,11 @@ import {
 
 import type { StudioDocument } from '../../../../core/document/studio-document.model';
 import { isConceptDocument } from '../../services/concept-document-validation';
+import { fullAcademicExample } from '../../services/full-academic-example';
 import { academicExample } from '../../services/academic-example';
 import { PresentationPanel } from '../presentation-panel/presentation-panel';
 import { arrangeNodes } from '../../services/automatic-layout';
-import type { Node } from '@antv/x6';
+import type { Node, Edge } from '@antv/x6';
 import { createConceptMapExample } from '../../../../diagram-types/concept-map/concept-map.plugin';
 import { MatButtonModule } from '@angular/material/button';
 import { GraphEngine } from '../../services/graph-engine';
@@ -46,6 +47,77 @@ export class MapCanvas implements OnDestroy {
   readonly selectedText = signal('');
   private connectionSource: string | null = null;
   private nextId = 0;
+  readonly directMode = signal(false);
+  readonly edgeSelected = signal<string|null>(null);
+  readonly sourceSide = signal('center');
+  readonly targetSide = signal('center');
+  readonly orthogonal = signal(false);
+  readonly edgeColor=signal('#64748b');
+  readonly edgeWidth=signal(1.5);
+  readonly edgeDashed=signal(false);
+  readonly edgeArrow=signal(true);
+  setEdgeStyle(color:string,width:number,dashed:boolean,arrow:boolean):void {
+    const e=this.activeEdge();if(!e||!/^#[0-9a-f]{6}$/i.test(color)||!Number.isFinite(width)||width<0.5||width>8)return;
+    this.engine.getGraph().batchUpdate('edge-style',()=>{e.attr('line/stroke',color);e.attr('line/strokeWidth',width);e.attr('line/strokeDasharray',dashed?'6 4':'none');e.attr('line/targetMarker',arrow?{name:'classic',size:8}:null);});
+    this.edgeColor.set(color);this.edgeWidth.set(width);this.edgeDashed.set(dashed);this.edgeArrow.set(arrow);
+  }
+  readonly textColor = signal('#1e293b');
+  readonly bold = signal(false);
+  readonly alignmentOpen = signal(false);
+  readonly alignmentNodes = signal<{id:string;label:string}[]>([]);
+  readonly alignmentIds = signal<string[]>([]);
+  readonly sides = ['center','top','bottom','left','right'] as const;
+  private routerName(edge:Edge):string {const router=edge.getRouter();return typeof router==='string'?router:(router as {name?:string}|undefined)?.name??'normal';}
+  private activeEdge(): Edge | undefined {
+    const id=this.edgeSelected();const cell=id?this.engine.getGraph().getCellById(id):null;
+    return cell?.isEdge()?cell:undefined;
+  }
+  private clearEdge():void {
+    this.activeEdge()?.removeTools();this.edgeSelected.set(null);
+  }
+  private selectEdge(edge:Edge):void {
+    this.clearEdge();this.selectedId.set(null);this.handle.set(null);this.propertiesOpen.set(false);
+    this.edgeSelected.set(edge.id);
+    this.sourceSide.set(String((edge.getSource() as {anchor?:{name?:string}}).anchor?.name??'center'));
+    this.targetSide.set(String((edge.getTarget() as {anchor?:{name?:string}}).anchor?.name??'center'));
+    this.orthogonal.set(this.routerName(edge)==='orth');
+    this.edgeColor.set(this.readColor(edge.attr('line/stroke'),'#64748b'));this.edgeWidth.set(Number(edge.attr('line/strokeWidth'))||1.5);this.edgeDashed.set(String(edge.attr('line/strokeDasharray')??'none')!=='none');this.edgeArrow.set(!!edge.attr('line/targetMarker'));
+    edge.addTools([{name:'vertices',args:{snapRadius:12,addable:true,removable:true}},{name:'segments'}]);
+  }
+  setEdgeSide(end:'source'|'target',side:string):void {
+    const e=this.activeEdge();if(!e||!this.sides.some(s=>s===side))return;
+    const cell=end==='source'?e.getSourceCellId():e.getTargetCellId();if(!cell)return;
+    const next={cell,anchor:{name:side}};
+    if(end==='source'){e.setSource(next);this.sourceSide.set(side);}else{e.setTarget(next);this.targetSide.set(side);}
+  }
+  setOrthogonal(value:boolean):void {
+    const e=this.activeEdge();if(!e)return;e.setRouter(value?'orth':'normal');this.orthogonal.set(value);
+  }
+  resetVertices():void {this.activeEdge()?.setVertices([]);}
+  removeEdge():void {const e=this.activeEdge();if(e){this.clearEdge();e.remove();}}
+  startDirect():void {this.startSelectedConnection();this.directMode.set(true);this.message.set('Selecione o conceito de destino da ligação direta.');}
+  openAlignment():void {
+    this.alignmentNodes.set(this.engine.getGraph().getNodes().map(n=>({id:n.id,label:this.labelOf(n)})));
+    this.alignmentIds.set(this.selectedId()?[this.selectedId()!]:[]);this.alignmentOpen.set(true);
+  }
+  toggleAlign(id:string,checked:boolean):void {this.alignmentIds.update(ids=>checked?[...new Set([...ids,id])]:ids.filter(x=>x!==id));}
+  alignSelected(axis:'x'|'y'|'snap'|'distribute-x'|'distribute-y'):void {
+    const graph=this.engine.getGraph(), nodes=this.alignmentIds().map(id=>graph.getCellById(id)).filter((n):n is Node=>!!n&&n.isNode());
+    if(!nodes.length)return;
+    graph.batchUpdate('manual-alignment',()=>{
+      const first=nodes[0].getBBox();
+      if(axis==='distribute-x'||axis==='distribute-y'){
+        const horizontal=axis==='distribute-x', center=(n:Node)=>{const b=n.getBBox();return horizontal?b.x+b.width/2:b.y+b.height/2;};
+        nodes.sort((a,b)=>center(a)-center(b));const start=center(nodes[0]),end=center(nodes[nodes.length-1]);
+        nodes.forEach((n,i)=>{const b=n.getBBox(),c=start+(end-start)*i/Math.max(1,nodes.length-1);n.position(horizontal?c-b.width/2:b.x,horizontal?b.y:c-b.height/2);});
+      }else for(const n of nodes){const b=n.getBBox();n.position(axis==='x'?first.x+first.width/2-b.width/2:axis==='snap'?Math.round(b.x/10)*10:b.x,axis==='y'?first.y+first.height/2-b.height/2:axis==='snap'?Math.round(b.y/10)*10:b.y);}
+    });this.alignmentOpen.set(false);this.message.set('Alinhamento aplicado somente aos elementos escolhidos.');
+  }
+  setTextStyle(color:string,bold:boolean):void {
+    const n=this.selectedNode();if(!n||!/^#[0-9a-f]{6}$/i.test(color))return;
+    const graph=this.engine.getGraph();graph.batchUpdate('text-style',()=>{n.attr('label/fill',color);n.attr('label/fontWeight',bold?'bold':'normal');this.applyLabel(n,this.labelOf(n));});
+    this.textColor.set(color);this.bold.set(bold);
+  }
   readonly propertiesOpen = signal(false);
   readonly propositionOpen = signal(false);
   readonly relationText = signal('');
@@ -68,12 +140,13 @@ export class MapCanvas implements OnDestroy {
     return cell?.isNode()?cell:undefined;
   }
   startSelectedConnection(): void {
+    this.directMode.set(false);
     const node=this.selectedNode();if(!node)return;
     this.connectionSource=node.id;this.mode.set('connect');
     this.message.set('Toque no elemento de destino. Toque em Cancelar para sair.');
   }
   openProposition(): void {
-    const node=this.selectedNode();if(!node)return;
+    const node=this.selectedNode();if(!node||node.getData()?.type==='comment')return;
     this.finishInline(true);
     this.targets.set(this.engine.getGraph().getNodes().filter(n=>n.id!==node.id&&n.getData()?.type==='concept').map(n=>({id:n.id,label:this.labelOf(n)})));
     this.relationText.set('');this.destinationText.set('');this.destinationId.set('');
@@ -119,6 +192,23 @@ export class MapCanvas implements OnDestroy {
     if (input) queueMicrotask(() => { input.nativeElement.focus(); input.nativeElement.select(); });
   }
   readonly presentation = signal<StudioDocument<{focusQuestion:string}> | null>(null);
+  openFullExample():void {
+    if(!window.confirm('Abrir o modelo completo? Salve o mapa atual antes de continuar.'))return;
+    this.loadDocument({...fullAcademicExample(),id:crypto.randomUUID()});
+  }
+  alignPhrases():void {
+    const g=this.engine.getGraph();
+    g.batchUpdate('align-phrases',()=>{
+      for(const n of g.getNodes().filter(n=>n.getData()?.type==='linking_phrase')){
+        const ins=g.getEdges().filter(e=>e.getTargetCellId()===n.id),outs=g.getEdges().filter(e=>e.getSourceCellId()===n.id);
+        if(ins.length!==1||outs.length!==1||ins[0].getVertices().length||outs[0].getVertices().length)continue;
+        const a=g.getCellById(ins[0].getSourceCellId()??''),b=g.getCellById(outs[0].getTargetCellId()??'');
+        if(!a?.isNode()||!b?.isNode())continue;
+        const x=a.getBBox(),y=b.getBBox(),z=n.getBBox();
+        n.position((x.x+x.width/2+y.x+y.width/2-z.width)/2,(x.y+x.height/2+y.y+y.height/2-z.height)/2);
+      }
+    });this.message.set('Expressões simples centralizadas; conceitos e conexões manuais preservados.');
+  }
   openAcademicExample(): void {
     if (!window.confirm('Abrir exemplo acadêmico? Salve o mapa atual antes de continuar.')) return;
     this.loadDocument({...academicExample(),id:crypto.randomUUID()});
@@ -183,8 +273,9 @@ constructor() {
     for (const event of ['node:change:position', 'node:change:size', 'scale', 'translate', 'resize', 'history:change'] as const) {
       graph.on(event, () => this.refreshHandle());
     }
+    graph.on('edge:click',({edge})=>this.selectEdge(edge));
     graph.on('blank:dblclick', ({ x, y }) => {
-      if (this.mode() === 'connect' && this.connectionSource) {
+      if (this.mode() === 'connect' && this.connectionSource && !this.directMode()) {
         const source = graph.getCellById(this.connectionSource);
         if (source?.isNode() && source.getData()?.type === 'concept') {
           this.createProposition(source, undefined, x, y);
@@ -207,6 +298,7 @@ constructor() {
     });
     graph.on('blank:click', () => {
       if (this.mode() === 'connect') return;
+      this.clearEdge();
       this.propertiesOpen.set(false);
       this.selectedId.set(null);
       this.selectedText.set('');
@@ -214,6 +306,7 @@ constructor() {
       this.handle.set(null);
     });
     graph.on('cell:removed', ({ cell }) => {
+      if (this.edgeSelected()===cell.id)this.edgeSelected.set(null);
       if (this.selectedId() === cell.id) {
         this.selectedId.set(null);
         this.selectedText.set('');
@@ -240,6 +333,9 @@ constructor() {
   }
 
   private selectNode(node: Node): void {
+    this.clearEdge();
+    this.textColor.set(this.readColor(node.attr('label/fill'),'#1e293b'));
+    this.bold.set(String(node.attr('label/fontWeight'))==='bold');
     this.selectedId.set(node.id);
     this.selectedType.set(String(node.getData()?.type ?? ''));
     this.selectedText.set(this.labelOf(node));
@@ -249,9 +345,10 @@ constructor() {
     this.refreshHandle();
   }
 
-  addElement(type: 'concept' | 'linking_phrase', x?: number, y?: number, edit = true): Node {
+  addElement(type: 'concept' | 'linking_phrase' | 'comment', x?: number, y?: number, edit = true): Node {
     const graph = this.engine.getGraph();
     const phrase = type === 'linking_phrase';
+    const comment = type === 'comment';
     const width = phrase ? 140 : 180;
     const height = phrase ? 30 : 50;
     const bounds = this.canvas.nativeElement.getBoundingClientRect();
@@ -261,12 +358,12 @@ constructor() {
       id: crypto.randomUUID(),
       shape: 'rect', x: (x ?? center.x + offset) - width / 2,
       y: (y ?? center.y + offset) - height / 2, width, height,
-      label: phrase ? 'relaciona-se a' : 'Novo conceito',
+      label: phrase ? 'relaciona-se a' : comment ? 'Comentário' : 'Novo conceito',
       attrs: {
-        body: { fill: phrase ? 'transparent' : '#dbeafe', stroke: phrase ? 'none' : '#2563eb', rx: 8, ry: 8 },
-        label: { text: phrase ? 'relaciona-se a' : 'Novo conceito', fill: '#1e293b', fontSize: 14 }
+        body: { fill: phrase ? 'transparent' : comment ? '#fef3c7' : '#dbeafe', stroke: phrase ? 'none' : comment ? '#d97706' : '#2563eb', rx: 8, ry: 8 },
+        label: { text: phrase ? 'relaciona-se a' : comment ? 'Comentário' : 'Novo conceito', fill: '#1e293b', fontSize: 14 }
       },
-      data: { type, label: phrase ? 'relaciona-se a' : 'Novo conceito' }
+      data: { type, label: phrase ? 'relaciona-se a' : comment ? 'Comentário' : 'Novo conceito' }
     });
     this.selectNode(node);
     if (edit) this.beginEdit(node);
@@ -285,6 +382,7 @@ constructor() {
   }
 
   toggleConnection(): void {
+    this.directMode.set(false);
     this.connectionSource = null;
     this.mode.update(mode => mode === 'select' ? 'connect' : 'select');
     this.message.set(this.mode() === 'connect' ? 'Selecione a origem da conexão.' : 'Modo seleção.');
@@ -299,6 +397,8 @@ constructor() {
       return;
     }
     const source = graph.getCellById(this.connectionSource);
+    if(this.directMode()){ if(source?.isNode()&&source.id!==node.id&&source.getData()?.type==='concept'&&node.getData()?.type==='concept'&&!graph.getEdges().some(e=>e.getSourceCellId()===source.id&&e.getTargetCellId()===node.id)){graph.addEdge({source:source.id,target:node.id,router:'orth',attrs:{line:{stroke:'#64748b',targetMarker:{name:'classic',size:8}}},data:{direct:true}});this.toggleConnection();}else this.message.set('Escolha outro conceito sem ligação direta existente.');return; }
+    if(source?.isNode()&&(source.getData()?.type==='comment'||node.getData()?.type==='comment')){this.message.set('Comentários são anotações independentes.');return;}
     if (source?.isNode() && source.id !== node.id && source.getData()?.type === 'concept' && node.getData()?.type === 'concept') {
       this.createProposition(source, node);
       return;
@@ -364,7 +464,7 @@ constructor() {
   newDocument(): void {
     if (!window.confirm('Criar um mapa vazio? As alterações atuais serão descartadas.')) return;
     const graph = this.engine.getGraph();
-    graph.clearCells();
+    this.clearEdge();graph.clearCells();
     graph.cleanHistory();
     this.focusQuestion.set('');
     this.title.set('Mapa sem título');
@@ -421,6 +521,7 @@ constructor() {
     }
   }
 
+  private sideOf(terminal:unknown):'top'|'bottom'|'left'|'right'|'center' {const side=(terminal as {anchor?:{name?:string}}).anchor?.name;return this.sides.find(s=>s===side)??'center';}
   snapshot(): StudioDocument<{ focusQuestion: string }> {
     const graph = this.engine.getGraph();
     return {
@@ -432,16 +533,17 @@ constructor() {
         position: node.position(), size: node.size(),
         style: { fill: String(node.attr('body/fill') ?? 'transparent'),
           stroke: String(node.attr('body/stroke') ?? 'none'),
-          fontSize: Number(node.attr('label/fontSize')) || 14 }
+          fontSize: Number(node.attr('label/fontSize')) || 14, textColor:this.readColor(node.attr('label/fill'),'#1e293b'),bold:String(node.attr('label/fontWeight'))==='bold' }
       })),
       edges: graph.getEdges().map(edge => ({
-        id: edge.id, source: edge.getSourceCellId() ?? '', target: edge.getTargetCellId() ?? ''
+        id: edge.id, source: edge.getSourceCellId() ?? '', target: edge.getTargetCellId() ?? '',
+        vertices:edge.getVertices(), sourceSide:this.sideOf(edge.getSource()),targetSide:this.sideOf(edge.getTarget()),orthogonal:this.routerName(edge)==='orth',direct:edge.getData()?.direct===true,strokeColor:this.readColor(edge.attr('line/stroke'),'#64748b'),strokeWidth:Number(edge.attr('line/strokeWidth'))||1.5,dashed:String(edge.attr('line/strokeDasharray')??'none')!=='none',arrow:!!edge.attr('line/targetMarker')
       }))
     };
   }
 
   async organize(direction: 'DOWN' | 'RIGHT'): Promise<void> {
-    if (this.layoutBusy()) return;
+    if (this.layoutBusy() || !window.confirm('Reorganizar todos os elementos? As posições manuais poderão mudar.')) return;
     this.layoutBusy.set(true);
     try {
       const graph = this.engine.getGraph();
@@ -481,13 +583,15 @@ constructor() {
     const graph = this.engine.getGraph();
     const size = Number(node.attr('label/fontSize')) || 14;
     const ctx = document.createElement('canvas').getContext('2d');
-    if (ctx) ctx.font = size + 'px Arial';
+    if (ctx) ctx.font = (String(node.attr('label/fontWeight'))==='bold'?'bold ':'')+size + 'px Arial';
     const width = Math.max(node.getData()?.type === 'linking_phrase' ? 65 : 110,
       Math.ceil(Math.max(...value.split('\n').map(line => ctx?.measureText(line).width ?? line.length * size * .6)) + 30));
     graph.batchUpdate('edit-label', () => {
       node.attr('label/text', value);
       node.setData({...node.getData(),label:value});
+      const box=node.getBBox();
       node.resize(width, Math.max(node.getData()?.type === 'linking_phrase' ? 30 : 44, value.split('\n').length * size * 1.4 + 16));
+      const next=node.getBBox();node.position(box.x+(box.width-next.width)/2,box.y+(box.height-next.height)/2);
     });
     this.refreshHandle();
   }
@@ -531,7 +635,7 @@ constructor() {
     if (Math.hypot(event.clientX-host.left-line.x1,event.clientY-host.top-line.y1)<12 ||
         event.clientX<host.left || event.clientX>host.right || event.clientY<host.top || event.clientY>host.bottom) return;
     const graph = this.engine.getGraph(), source = graph.getCellById(id);
-    if (!source?.isNode()) return;
+    if (!source?.isNode() || source.getData()?.type==='comment') return;
     const pt = graph.clientToLocal(event.clientX,event.clientY);
     const target = graph.getNodes().reverse().find(n => {
       const b = n.getBBox();
@@ -592,17 +696,17 @@ constructor() {
     this.cancelLink();
     this.connectionSource = null;
     this.mode.set('select');
-    this.selectedId.set(null); this.selectedType.set(''); this.selectedText.set(''); this.handle.set(null);
+    this.clearEdge();this.selectedId.set(null); this.selectedType.set(''); this.selectedText.set(''); this.handle.set(null);
     graph.clearCells();
     for (const node of doc.nodes) {
       const phrase = node.type === 'linking_phrase';
       graph.addNode({id:node.id,shape:'rect',...node.position,...node.size,label:node.label,
         attrs:{body:{fill:node.style?.fill ?? (phrase?'transparent':'#dbeafe'),
           stroke:node.style?.stroke ?? (phrase?'none':'#2563eb'),rx:8,ry:8},
-          label:{text:node.label,fill:'#1e293b',fontSize:node.style?.fontSize ?? 14}},data:{type:node.type,label:node.label}});
+          label:{text:node.label,fill:node.style?.textColor??'#1e293b',fontWeight:node.style?.bold?'bold':'normal',fontSize:node.style?.fontSize ?? 14}},data:{type:node.type,label:node.label}});
     }
-    for (const edge of doc.edges) graph.addEdge({...edge,attrs:{line:{stroke:'#64748b',targetMarker:
-      doc.nodes.find(n=>n.id===edge.target)?.type==='linking_phrase'?null:{name:'classic',size:8}}}});
+    for (const edge of doc.edges) graph.addEdge({id:edge.id,source:{cell:edge.source,anchor:{name:edge.sourceSide??'center'}},target:{cell:edge.target,anchor:{name:edge.targetSide??'center'}},vertices:edge.vertices??[],router:edge.orthogonal?'orth':'normal',data:{direct:edge.direct===true},attrs:{line:{stroke:edge.strokeColor??'#64748b',strokeWidth:edge.strokeWidth??1.5,strokeDasharray:edge.dashed?'6 4':'none',targetMarker:
+      (edge.arrow??(doc.nodes.find(n=>n.id===edge.target)?.type==='concept'))?{name:'classic',size:8}:null}}});
     this.documentId = doc.id;
     this.title.set(doc.title); this.focusQuestion.set(doc.metadata.focusQuestion);
     graph.cleanHistory(); this.engine.fitContent();

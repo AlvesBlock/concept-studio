@@ -1,0 +1,2 @@
+# Manual geometry
+Align chosen elements without global layout. Edge vertices and side anchors are stored in schema v1 optional fields. Direct concept edges are explicitly marked; comments are independent. Original export keeps positions, colors, text styling and explicit vertices; grouped layout remains heuristic. Netlify badge is platform-managed.

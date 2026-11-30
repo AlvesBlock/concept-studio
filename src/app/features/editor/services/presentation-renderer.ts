@@ -4,6 +4,7 @@ export interface PanelGroup { id:string; title:string; color:string; }
 export interface PresentationSettings {
   theme:'academic'|'minimal'|'original';
   grouped:boolean;
+  preservePositions?:boolean;
   title:string;
   question:string;
   groups:PanelGroup[];
@@ -19,26 +20,26 @@ export function initialSettings(doc:ConceptDocument):PresentationSettings {
   const outgoing=new Map<string,string[]>();
   for(const e of doc.edges) outgoing.set(e.source,[...(outgoing.get(e.source)??[]),e.target]);
   const byId=new Map(doc.nodes.map(n=>[n.id,n]));
-  const children=[...new Set((outgoing.get(root)??[]).flatMap(id=>outgoing.get(id)??[]))].filter(id=>id!==root&&byId.get(id)?.type==='concept');
+  const children=[...new Set((outgoing.get(root)??[]).flatMap(id=>byId.get(id)?.type==='concept'?[id]:(outgoing.get(id)??[])))].filter(id=>id!==root&&byId.get(id)?.type==='concept');
   const groups:PanelGroup[]=children.slice(0,6).map((id,i)=>({id:'g'+i,title:byId.get(id)?.label||'Grupo '+(i+1),color:palette[i]}));
   if(!groups.length) groups.push({id:'g0',title:'Conceitos',color:palette[0]});
   const assignments:Record<string,string>=Object.create(null);
   children.slice(0,6).forEach((id,i)=>{
     const queue=[id]; const seen=new Set<string>();
-    while(queue.length){const next=queue.shift()!;if(next===root||seen.has(next))continue;seen.add(next);
+    while(queue.length){const next=queue.shift()!;if(next===root||seen.has(next)||(children.includes(next)&&next!==id))continue;seen.add(next);
       if(byId.get(next)?.type==='concept'&&!assignments[next])assignments[next]=groups[i].id;
       for(const dest of outgoing.get(next)??[])if(!seen.has(dest))queue.push(dest);
     }
   });
-  for(const n of concepts)if(n.id!==root&&!assignments[n.id])assignments[n.id]=groups[0].id;
-  return {theme:'academic',grouped:false,title:doc.title,question:doc.metadata.focusQuestion,groups,assignments,hidden:[],root};
+  for(const n of concepts)if(n.id!==root){const matches=children.slice(0,6).map((id,i)=>({id,i})).filter(a=>byId.get(a.id)?.style?.stroke===n.style?.stroke&&!!n.style?.stroke);if(matches.length===1)assignments[n.id]=groups[matches[0].i].id;else if(!assignments[n.id])assignments[n.id]=groups[0].id;}
+  return {theme:'original',grouped:false,preservePositions:true,title:doc.title,question:doc.metadata.focusQuestion,groups,assignments,hidden:[],root};
 }
 const esc=(v:string)=>v.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]!));
 const safe=(v:string|undefined,fallback:string)=>v&&/^(#[0-9a-f]{6}|none|transparent)$/i.test(v)?v:fallback;
 const lines=(value:string,max:number):string[]=>value.split('\n').flatMap(line=>{
   const result:string[]=[];let current='';
   for(const word of line.split(/\s+/)){if(current&&current.length+word.length+1>max){result.push(current);current='';}
-    if(word.length>max){if(current){result.push(current);current='';}for(let i=0;i<word.length;i+=max)result.push(word.slice(i,i+max));}
+    if(word.length>max){if(current){result.push(current);current='';}result.push(word);}
     else current+=(current?' ':'')+word;
   }if(current||!result.length)result.push(current);return result;
 });
@@ -48,11 +49,13 @@ export function renderPresentation(doc:ConceptDocument,settings:PresentationSett
   const nodes=doc.nodes.filter(n=>!omitted.has(n.id));
   const edges=doc.edges.filter(e=>!omitted.has(e.source)&&!omitted.has(e.target));
   // Do not render an orphan linking phrase if one side was intentionally hidden.
-  const visible=nodes.filter(n=>n.type!=='linking_phrase'||(edges.some(e=>e.source===n.id)&&edges.some(e=>e.target===n.id)));
+  const visible=settings.hidden.length?nodes.filter(n=>n.type!=='linking_phrase'||(edges.some(e=>e.source===n.id)&&edges.some(e=>e.target===n.id))):nodes;
   const items=new Map<string,Item>();
   const panels:string[]=[];
   let width=960,height=480;
-  if(settings.grouped){
+  let dx=0,dy=0;
+  const reflow=settings.grouped&&settings.preservePositions===false;
+  if(reflow){
     const groups=settings.groups.length?settings.groups:[{id:'g0',title:'Conceitos',color:palette[0]}];
     const col=310,gap=24,top=150;
     width=Math.max(960,groups.length*(col+gap)+gap);
@@ -87,14 +90,15 @@ export function renderPresentation(doc:ConceptDocument,settings:PresentationSett
     const minX=Math.min(0,...visible.map(n=>n.position.x)),minY=Math.min(0,...visible.map(n=>n.position.y));
     const maxX=Math.max(0,...visible.map(n=>n.position.x+n.size.width)),maxY=Math.max(0,...visible.map(n=>n.position.y+n.size.height));
     const actualMinX=visible.length?Math.min(...visible.map(n=>n.position.x)):minX,actualMinY=visible.length?Math.min(...visible.map(n=>n.position.y)):minY;
-    width=Math.max(760,maxX-actualMinX+80);height=Math.max(240,maxY-actualMinY+80);
-    const dx=(width-(maxX-actualMinX))/2-actualMinX,dy=35-actualMinY;
-    for(const n of visible)items.set(n.id,{node:n,x:n.position.x+dx,y:n.position.y+dy,w:n.size.width,h:n.size.height});
+    width=Math.max(760,maxX-actualMinX+80);height=Math.max(240,maxY-actualMinY+100);
+    dx=(width-(maxX-actualMinX))/2-actualMinX;dy=55-actualMinY;
+    for(const n of visible)items.set(n.id,{node:n,x:n.position.x+dx,y:n.position.y+dy,w:n.size.width,h:n.size.height,group:n.id===settings.root?undefined:settings.groups.find(g=>g.id===settings.assignments[n.id])});
+    if(settings.grouped)for(const g of settings.groups){const members=[...items.values()].filter(q=>q.group?.id===g.id&&q.node.type==='concept');if(!members.length)continue;const x=Math.min(...members.map(q=>q.x))-20,y=Math.min(...members.map(q=>q.y))-48,w=Math.max(...members.map(q=>q.x+q.w))-x+20,h=Math.max(...members.map(q=>q.y+q.h))-y+20;panels.push('<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="12" fill="'+safe(g.color,palette[0])+'" fill-opacity=".08" stroke="'+safe(g.color,palette[0])+'" stroke-opacity=".45"/>'+text(g.title,x+w/2,y+20,15,Math.max(12,Math.floor(w/9)),'#172033',true));}
   }
   // Expand bounds for labels outside panels.
-  const minX=Math.min(0,...[...items.values()].map(q=>q.x-15)),minY=Math.min(0,...[...items.values()].map(q=>q.y-15));
-  const graphWidth=Math.max(width,...[...items.values()].map(q=>q.x+q.w+15))-minX;
-  const graphHeight=Math.max(height,...[...items.values()].map(q=>q.y+q.h+15))-minY;
+  const minX=Math.min(0,...[...items.values()].map(q=>q.x-15),...(!reflow?edges.flatMap(e=>(e.vertices??[]).map(v=>v.x+dx-20)):[])),minY=Math.min(0,...[...items.values()].map(q=>q.y-15),...(!reflow?edges.flatMap(e=>(e.vertices??[]).map(v=>v.y+dy-20)):[]));
+  const graphWidth=Math.max(width,...[...items.values()].map(q=>q.x+q.w+15),...(!reflow?edges.flatMap(e=>(e.vertices??[]).map(v=>v.x+dx+20)):[]))-minX;
+  const graphHeight=Math.max(height,...[...items.values()].map(q=>q.y+q.h+15),...(!reflow?edges.flatMap(e=>(e.vertices??[]).map(v=>v.y+dy+20)):[]))-minY;
   width=graphWidth;
   const headingLines=lines(settings.title||'Mapa conceitual',Math.max(20,Math.floor((width-80)/17)));
   const questionLines=lines(settings.question,Math.max(20,Math.floor((width-80)/10)));
@@ -104,25 +108,30 @@ export function renderPresentation(doc:ConceptDocument,settings:PresentationSett
   const headerMarkup='<rect x="20" y="14" width="'+(width-40)+'" height="'+(headingLines.length*36+18)+'" rx="12" fill="#172554"/>'+text(settings.title||'Mapa conceitual',width/2,23+headingLines.length*18,30,Math.max(20,Math.floor((width-80)/17)),'#ffffff',true)+text(settings.question,width/2,headingLines.length*36+40+questionLines.length*11.5,19,Math.max(20,Math.floor((width-80)/10)),'#172033',false);
   const connectors=edges.map(e=>{
     const a=items.get(e.source),b=items.get(e.target);if(!a||!b)return '';
-    const start=boundary(a,b),end=boundary(b,a);
+    const vertices=reflow?[]:(e.vertices??[]).map(v=>({x:v.x+dx,y:v.y+dy}));
+    const start=sidePoint(a,e.sourceSide,vertices[0]??{x:b.x+b.w/2,y:b.y+b.h/2}),end=sidePoint(b,e.targetSide,vertices.at(-1)??{x:a.x+a.w/2,y:a.y+a.h/2});
     const mid=(start.y+end.y)/2;
-    const path=settings.grouped?'M '+start.x+' '+start.y+' V '+mid+' H '+end.x+' V '+end.y:'M '+start.x+' '+start.y+' L '+end.x+' '+end.y;
-    return '<path d="'+path+'" stroke="#475569" stroke-width="1.7" fill="none" '+(b.node.type==='concept'?'marker-end="url(#arrow)"':'')+'/>';
+    const path=vertices.length?'M '+[start,...vertices,end].map(v=>v.x+' '+v.y).join(' L '):(reflow||e.orthogonal)?'M '+start.x+' '+start.y+' V '+mid+' H '+end.x+' V '+end.y:'M '+start.x+' '+start.y+' L '+end.x+' '+end.y;
+    const color=safe(e.strokeColor,'#475569'),weight=Number.isFinite(e.strokeWidth)?Math.max(.5,Math.min(8,e.strokeWidth!)):1.7;
+    const marker='arrow-'+color.replace(/[^a-zA-Z0-9]/g,'');
+    const arrow=e.arrow??b.node.type==='concept';
+    return (arrow?'<defs><marker id="'+marker+'" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="'+color+'"/></marker></defs>':'')+'<path d="'+path+'" stroke="'+color+'" stroke-width="'+weight+'" fill="none" '+(e.dashed?'stroke-dasharray="6 4" ':'')+(arrow?'marker-end="url(#'+marker+')"':'')+'/>';
   }).join('');
   const boxes=[...items.values()].map(q=>{
     const phrase=q.node.type==='linking_phrase',root=q.node.id===settings.root&&!phrase,original=settings.theme==='original';
-    const fill=phrase?(original?safe(q.node.style?.fill,background):background):original?safe(q.node.style?.fill,'#dbeafe'):settings.theme==='minimal'?'#ffffff':root?'#172554':q.group?safe(q.group.color,'#2563eb')+'22':'#dbeafe';
+    const fill=phrase?(original?safe(q.node.style?.fill,background):background):original?safe(q.node.style?.fill,'#dbeafe'):settings.theme==='minimal'?'#ffffff':root?'#172554':settings.grouped&&q.group?safe(q.group.color,'#2563eb')+'22':'#dbeafe';
     const stroke=phrase?'none':original?safe(q.node.style?.stroke,'#2563eb'):q.group?safe(q.group.color,'#2563eb'):'#334155';
-    const font=!settings.grouped?(q.node.style?.fontSize??14):original?(q.node.style?.fontSize??14):phrase?14:18;
-    return '<rect x="'+q.x+'" y="'+q.y+'" width="'+q.w+'" height="'+q.h+'" rx="'+(phrase?4:10)+'" fill="'+fill+'" stroke="'+stroke+'" stroke-width="1.4"/>'+text(q.node.label,q.x+q.w/2,q.y+q.h/2,font,Math.max(4,Math.floor((q.w-12)/(font*.57))),!original&&root&&settings.theme!=='minimal'?'#ffffff':'#172033',!phrase&&!original);
+    const font=!reflow?(q.node.style?.fontSize??14):original?(q.node.style?.fontSize??14):phrase?14:18;
+    return '<rect x="'+q.x+'" y="'+q.y+'" width="'+q.w+'" height="'+q.h+'" rx="'+(phrase?4:10)+'" fill="'+fill+'" stroke="'+stroke+'" stroke-width="1.4"/>'+text(q.node.label,q.x+q.w/2,q.y+q.h/2,font,Math.max(4,Math.floor((q.w-12)/(font*.57))),!original&&root&&settings.theme!=='minimal'?'#ffffff':safe(q.node.style?.textColor,'#172033'),q.node.style?.bold??(!phrase&&!original),!reflow);
   }).join('');
   const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+Math.ceil(width)+'" height="'+Math.ceil(height)+'" viewBox="0 0 '+width+' '+height+'"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#475569"/></marker></defs><rect width="100%" height="100%" fill="'+background+'"/>'+headerMarkup+'<g transform="translate('+(-minX)+' '+(header-minY)+')">'+panels.join('')+connectors+boxes+'</g></svg>';
   return {svg,width:Math.ceil(width),height:Math.ceil(height)};
 }
-function text(value:string,x:number,y:number,font:number,max:number,color:string,bold:boolean):string{
-  const rows=lines(value,max),step=font*1.18;
+function text(value:string,x:number,y:number,font:number,max:number,color:string,bold:boolean,keepLines=false):string{
+  const rows=keepLines?value.split('\n'):lines(value,max),step=font*1.18;
   return '<text x="'+x+'" y="'+(y-(rows.length-1)*step/2+font*.34)+'" text-anchor="middle" font-family="Arial, sans-serif" font-size="'+font+'" font-weight="'+(bold?'bold':'normal')+'" fill="'+color+'">'+rows.map((r,i)=>'<tspan x="'+x+'" dy="'+(i?step:0)+'">'+esc(r)+'</tspan>').join('')+'</text>';
 }
+function sidePoint(a:Item,side:string|undefined,p:{x:number;y:number}){if(side==='top')return{x:a.x+a.w/2,y:a.y};if(side==='bottom')return{x:a.x+a.w/2,y:a.y+a.h};if(side==='left')return{x:a.x,y:a.y+a.h/2};if(side==='right')return{x:a.x+a.w,y:a.y+a.h/2};return boundary(a,{...a,x:p.x,y:p.y,w:0,h:0});}
 function boundary(a:Item,b:Item){const x=a.x+a.w/2,y=a.y+a.h/2,dx=b.x+b.w/2-x,dy=b.y+b.h/2-y,t=1/Math.max(Math.abs(dx)/(a.w/2),Math.abs(dy)/(a.h/2),.00001);return {x:x+dx*t,y:y+dy*t};}
 export async function rasterize(svg:string,width:number,height:number,format:'png'|'jpeg',scale:number):Promise<Blob>{
   const ratio=Math.min(scale,8192/Math.max(width,height),Math.sqrt(32000000/(width*height)));
